@@ -1,0 +1,24 @@
+{
+  "name": "tunisian-admin-assistant",
+  "version": "1.0.0",
+  "description": "RAG assistant for Tunisian administrative procedures (AR/FR), built with ASP.NET Core, Angular, pgvector and Docker",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yosseer12/tunisian-admin-assistant.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/yosseer12/tunisian-admin-assistant/issues"
+  },
+  "homepage": "https://github.com/yosseer12/tunisian-admin-assistant#readme",
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
