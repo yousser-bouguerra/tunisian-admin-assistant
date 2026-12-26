@@ -97,6 +97,55 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
         $"Write your whole answer in {replyLang} only. " +
         "Copy documents exactly from the CONTEXT. Do not mention fee amounts. Add nothing else.";
 
+    if (req.Stream)
+    {
+        var documents = chunks.Where(c => c.Section == "documents")
+            .SelectMany(c => c.Content.Split('\n'))
+            .Where(l => l.StartsWith("- ")).Select(l => l[2..].Trim()).ToList();
+        var found = chunks.Select(c => new SourceInfo(c.ProcedureId, c.SourceUrl, c.LastVerified))
+            .DistinctBy(s => s.ProcedureId).ToList();
+
+        return Results.Stream(async output =>
+        {
+            var writer = new StreamWriter(output);
+            async Task Send(object data)
+            {
+                await writer.WriteLineAsync(JsonSerializer.Serialize(data, JsonSerializerOptions.Web));
+                await writer.FlushAsync();
+            }
+
+            await Send(new { documents, sources = found });
+
+            var message = new HttpRequestMessage(HttpMethod.Post, $"{ollama}/api/chat")
+            {
+                Content = JsonContent.Create(new
+                {
+                    model = chatModel,
+                    stream = true,
+                    options = new { temperature = 0.0 },
+                    messages = new object[]
+                    {
+                        new { role = "system", content = system },
+                        new { role = "user", content = user }
+                    }
+                })
+            };
+            using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead);
+            response.EnsureSuccessStatusCode();
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                var part = JsonSerializer.Deserialize<JsonElement>(line);
+                if (part.TryGetProperty("message", out var m))
+                    await Send(new { token = m.GetProperty("content").GetString() });
+            }
+
+            if (practical != null)
+                await Send(new { token = "\n\n" + practical.Content.Split("[practical]")[1].Trim() });
+        }, "application/x-ndjson");
+    }
+
     var chatRes = await http.PostAsJsonAsync($"{ollama}/api/chat", new
     {
         model = chatModel,
@@ -124,9 +173,28 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
     return Results.Ok(new AskResponse(answer, sources, chunks[0].LastVerified));
 });
 
+app.MapPost("/feedback", async (Feedback f) =>
+{
+    await using var ds = NpgsqlDataSource.Create(connString);
+    await using var cmd = ds.CreateCommand(
+        @"CREATE TABLE IF NOT EXISTS feedback (
+            id SERIAL PRIMARY KEY, question TEXT, answer TEXT, useful BOOLEAN,
+            created_at TIMESTAMPTZ DEFAULT now())");
+    await cmd.ExecuteNonQueryAsync();
+
+    await using var insert = ds.CreateCommand(
+        "INSERT INTO feedback (question, answer, useful) VALUES ($1, $2, $3)");
+    insert.Parameters.AddWithValue(f.Question);
+    insert.Parameters.AddWithValue(f.Answer);
+    insert.Parameters.AddWithValue(f.Useful);
+    await insert.ExecuteNonQueryAsync();
+    return Results.Ok();
+});
+
 app.Run();
 
-record AskRequest(string Question);
+record AskRequest(string Question, bool Stream = false);
+record Feedback(string Question, string Answer, bool Useful);
 record Chunk(string ProcedureId, string Section, string Content, string SourceUrl, string LastVerified, double Score);
 record SourceInfo(string ProcedureId, string SourceUrl, string LastVerified);
 record AskResponse(string Answer, List<SourceInfo> Sources, string? LastVerified);
