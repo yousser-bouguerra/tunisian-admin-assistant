@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using Npgsql;
 using Pgvector;
@@ -48,43 +47,53 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
             chunks.Add(new Chunk(reader.GetString(0), reader.GetString(1), reader.GetString(2),
                 reader.GetString(3), reader.GetDateTime(4).ToString("yyyy-MM-dd"), reader.GetDouble(5)));
     }
-//chatgpt```csharp
-// Diagnostic : afficher les passages récupérés
-Console.WriteLine("\n========== RAG DEBUG ==========");
-Console.WriteLine($"Question : {req.Question}");
-Console.WriteLine($"Nombre de passages récupérés : {chunks.Count}");
 
-foreach (var chunk in chunks)
-{
-    Console.WriteLine($"\nProcedure : {chunk.ProcedureId}");
-    Console.WriteLine($"Section   : {chunk.Section}");
-    Console.WriteLine($"Score     : {chunk.Score:F4}");
-    Console.WriteLine($"Source    : {chunk.SourceUrl}");
-    Console.WriteLine($"Contenu   : {chunk.Content}");
-}
-
-Console.WriteLine("========== END RAG DEBUG ==========\n");
     // 3. If nothing relevant, do not guess
     if (chunks.Count == 0 || chunks[0].Score < 0.45)
         return Results.Ok(new AskResponse(
             "Je n'ai pas trouvé cette information. Vérifiez sur le site officiel. / لم أجد هذه المعلومة، يرجى التحقق من الموقع الرسمي.",
             new List<SourceInfo>(), null));
 
+    // Load every section of the best procedure, in the question's language
+    var lang = req.Question.Any(c => c >= '\u0600' && c <= '\u06FF') ? "ar" : "fr";
+
+    await using var full = ds.CreateCommand(
+        @"SELECT procedure_id, section, content, source_url, last_verified, 1.0::float8
+          FROM procedure_chunks
+          WHERE procedure_id = $1 AND language = $2
+          ORDER BY id");
+    full.Parameters.AddWithValue(chunks[0].ProcedureId);
+    full.Parameters.AddWithValue(lang);
+
+    chunks.Clear();
+    await using (var r2 = await full.ExecuteReaderAsync())
+    {
+        while (await r2.ReadAsync())
+            chunks.Add(new Chunk(r2.GetString(0), r2.GetString(1), r2.GetString(2),
+                r2.GetString(3), r2.GetDateTime(4).ToString("yyyy-MM-dd"), r2.GetDouble(5)));
+    }
+
     // 4. Build the prompt
+    var replyLang = lang == "ar" ? "Arabic" : "French";
     var context = string.Join("\n\n---\n\n", chunks.Select(c => c.Content));
+
     var system =
         "You are an assistant for Tunisian administrative procedures. " +
-        "Answer ONLY using the CONTEXT below. Never invent fees, documents or delays. " +
-        "The context may contain several variants of a procedure (for example residents in Tunisia vs residents abroad, renewal vs change vs duplicate). " +
-        "Never mix variants. If the question does not say which variant applies, present each relevant variant separately with its own fees, then ask the user which one applies. " +
-        "If the context does not contain the answer, say you do not know and suggest checking the official website. " +
-        "Reply in the same language as the user's question (Arabic, French or English). Be concise and use short lists.";
-    var user = $"CONTEXT:\n{context}\n\nQUESTION: {req.Question}";
+        "Answer ONLY using the CONTEXT. Never invent fees, documents or delays. " +
+        "If the context does not contain the answer, say you do not know. " +
+        $"Reply only in {replyLang}. Be concise and use short lists.";
+
+    var user =
+        $"CONTEXT:\n{context}\n\n" +
+        $"QUESTION: {req.Question}\n\n" +
+        $"Write your whole answer in {replyLang} only. " +
+        "Copy fees, documents and delays exactly from the CONTEXT. Add nothing else.";
 
     var chatRes = await http.PostAsJsonAsync($"{ollama}/api/chat", new
     {
         model = chatModel,
         stream = false,
+        options = new { temperature = 0.0 },
         messages = new object[]
         {
             new { role = "system", content = system },
