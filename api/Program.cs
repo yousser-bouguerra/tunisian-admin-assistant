@@ -62,7 +62,12 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
           FROM procedure_chunks
           WHERE procedure_id = $1 AND language = $2
           ORDER BY id");
-    full.Parameters.AddWithValue(chunks[0].ProcedureId);
+    // Tunisia by default, abroad only when the question says so
+    string[] abroadWords = { "étranger", "etranger", "ambassade", "consulat", "خارج", "سفارة", "السفارة", "قنصلية", "القنصلية" };
+    var abroad = abroadWords.Any(w => req.Question.Contains(w, StringComparison.OrdinalIgnoreCase));
+    var best = chunks[0].ProcedureId;
+    var procedureId = abroad ? best.Replace("-tn", "-abroad") : best.Replace("-abroad", "-tn");
+    full.Parameters.AddWithValue(procedureId);
     full.Parameters.AddWithValue(lang);
 
     chunks.Clear();
@@ -75,7 +80,10 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
 
     // 4. Build the prompt
     var replyLang = lang == "ar" ? "Arabic" : "French";
-    var context = string.Join("\n\n---\n\n", chunks.Select(c => c.Content));
+    // Fees, office and delay are copied from the data, not written by the model
+    var practical = chunks.FirstOrDefault(c => c.Section == "practical");
+    var context = string.Join("\n\n---\n\n",
+        chunks.Where(c => c.Section != "practical").Select(c => c.Content));
 
     var system =
         "You are an assistant for Tunisian administrative procedures. " +
@@ -87,7 +95,7 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
         $"CONTEXT:\n{context}\n\n" +
         $"QUESTION: {req.Question}\n\n" +
         $"Write your whole answer in {replyLang} only. " +
-        "Copy fees, documents and delays exactly from the CONTEXT. Add nothing else.";
+        "Copy documents exactly from the CONTEXT. Do not mention fee amounts. Add nothing else.";
 
     var chatRes = await http.PostAsJsonAsync($"{ollama}/api/chat", new
     {
@@ -102,6 +110,13 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
     });
     var chatJson = await chatRes.Content.ReadFromJsonAsync<JsonElement>();
     var answer = chatJson.GetProperty("message").GetProperty("content").GetString() ?? "";
+
+    if (practical != null)
+    {
+        const string marker = "[practical]";
+        var start = practical.Content.IndexOf(marker) + marker.Length;
+        answer += "\n\n" + practical.Content[start..].Trim();
+    }
 
     var sources = chunks.Select(c => new SourceInfo(c.ProcedureId, c.SourceUrl, c.LastVerified))
         .DistinctBy(s => s.ProcedureId).ToList();
