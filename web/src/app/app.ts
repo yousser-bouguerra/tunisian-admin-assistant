@@ -41,6 +41,14 @@ interface Message { from: 'user' | 'bot'; text: string; sources?: Source[];
               }
               <button class="ghost" type="button" (click)="print()">Imprimer</button>
             </fieldset>
+            @if (m.sources?.[0]?.procedureId?.endsWith('-tn')) {
+            <p>Itinéraire (passeport en Tunisie) :</p>
+<ol>
+  <li><a [href]="mapUrl('municipalité près de moi')" target="_blank">Municipalité</a> : extrait de naissance (mineur)</li>
+  <li><a [href]="mapUrl('photographe près de moi')" target="_blank">Photographe</a> : 4 photos</li>
+  <li><a [href]="mapUrl('recette des finances près de moi')" target="_blank">Recette des finances</a> : timbre fiscal</li>
+  <li><a [href]="mapUrl('poste de police près de moi')" target="_blank">Poste de police ou garde nationale</a> : dépôt du dossier</li>
+</ol>}
           }
           @for (s of m.sources; track s.procedureId) {
             <a class="stamp" [href]="s.sourceUrl" target="_blank" rel="noopener">
@@ -48,7 +56,8 @@ interface Message { from: 'user' | 'bot'; text: string; sources?: Source[];
             </a>
           }
           @if (m.from === 'bot') {
-            <button class="ghost copy" (click)="copy(m.text, $index)">
+            <button class="ghost copy" 
+            (click)="copy(m.text, $index)">
               {{ copied() === $index ? 'Copié' : 'Copier' }}
             </button>
             @if (m.done) {
@@ -192,6 +201,9 @@ export class App {
     show();
     this.loading.set(false);
   }
+  mapUrl(place: string) {
+  return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(place);
+}
 
   rate(m: Message, useful: boolean) {
     fetch(`${API}/feedback`, {

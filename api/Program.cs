@@ -49,13 +49,13 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
     }
 
     // 3. If nothing relevant, do not guess
-    if (chunks.Count == 0 || chunks[0].Score < 0.45)
+    if (chunks.Count == 0 || !Rules.IsRelevant(chunks[0].Score))
         return Results.Ok(new AskResponse(
             "Je n'ai pas trouvé cette information. Vérifiez sur le site officiel. / لم أجد هذه المعلومة، يرجى التحقق من الموقع الرسمي.",
             new List<SourceInfo>(), null));
 
     // Load every section of the best procedure, in the question's language
-    var lang = req.Question.Any(c => c >= '\u0600' && c <= '\u06FF') ? "ar" : "fr";
+    var lang = Rules.Language(req.Question);
 
     await using var full = ds.CreateCommand(
         @"SELECT procedure_id, section, content, source_url, last_verified, 1.0::float8
@@ -63,10 +63,7 @@ app.MapPost("/ask", async (AskRequest req, IHttpClientFactory factory) =>
           WHERE procedure_id = $1 AND language = $2
           ORDER BY id");
     // Tunisia by default, abroad only when the question says so
-    string[] abroadWords = { "étranger", "etranger", "ambassade", "consulat", "خارج", "سفارة", "السفارة", "قنصلية", "القنصلية" };
-    var abroad = abroadWords.Any(w => req.Question.Contains(w, StringComparison.OrdinalIgnoreCase));
-    var best = chunks[0].ProcedureId;
-    var procedureId = abroad ? best.Replace("-tn", "-abroad") : best.Replace("-abroad", "-tn");
+    var procedureId = Rules.ChooseProcedure(chunks[0].ProcedureId, req.Question);
     full.Parameters.AddWithValue(procedureId);
     full.Parameters.AddWithValue(lang);
 

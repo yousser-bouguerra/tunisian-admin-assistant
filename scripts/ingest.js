@@ -9,12 +9,12 @@ const DB_NAME = "CHANGE_ME";
 // =======================================================
 
 const DATA_DIR = path.join(__dirname, "..", "data", "procedures");
-const OLLAMA_URL = "http://localhost:11434/api/embed";
+const OLLAMA_URL = (process.env.OLLAMA_URL || "http://localhost:11434") + "/api/embed";
 const MODEL = "bge-m3";
 
 const db = new Client({
-  host: "localhost",
-  port: 5433,
+  host: process.env.DB_HOST || "localhost",
+  port: Number(process.env.DB_PORT || 5433),
   user: "admin",
   password: "admin123",
   database: "adminassistant",
